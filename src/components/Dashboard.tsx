@@ -528,6 +528,7 @@ export function Dashboard() {
   };
 
   const VALIDATED_BY_OPTIONS = [
+    "Abhinav Singh Chauhan",
     "Arnab Roy",
     "Basavaraju Deepthi",
     "Biswajit Chakraborty",

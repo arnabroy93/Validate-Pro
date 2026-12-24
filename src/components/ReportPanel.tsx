@@ -13,8 +13,8 @@ import {
   Clock
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
-import jsPDF from 'jspdf';
-import 'jspdf-autotable';
+import { jsPDF } from 'jspdf';
+import autoTable from 'jspdf-autotable';
 import { cn, formatDate, formatTime } from '../utils';
 import { motion, AnimatePresence } from 'motion/react';
 import { ValidationHistoryModal } from './ValidationHistoryModal';
@@ -113,6 +113,21 @@ const calculateDaysSince = (startDateStr: string) => {
   const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24)); 
   return diffDays.toString();
 };
+
+const safeFormatDate = (value: any): string => {
+  if (!value) return 'N/A';
+  const d = new Date(value);
+  return isNaN(d.getTime()) ? 'N/A' : formatDate(d);
+};
+
+const safeFormatTime = (value: any): string => {
+  if (!value) return 'N/A';
+  const d = new Date(value);
+  return isNaN(d.getTime()) ? 'N/A' : formatTime(d);
+};
+
+const sanitizeFileName = (name: string): string =>
+  String(name || 'Report').replace(/[^a-zA-Z0-9_-]/g, '_');
 
 export function ReportPanel() {
   const [loading, setLoading] = useState(true);
@@ -238,78 +253,159 @@ export function ReportPanel() {
   };
 
   const handleExportPDF = (dataToExport: any[], fileName: string) => {
-    const doc = new jsPDF('l', 'pt');
-    const tableData = dataToExport.map(v => {
-      const breakdown = getStudentAttemptBreakdown(v);
-      return [
-        v.student_code,
-        v.student_name,
-        v.batch_code,
-        v.center_code,
-        v.program_name || 'N/A',
-        v.education_qualification || 'N/A',
-        v.batch_start_date || 'N/A',
-        calculateDaysSince(v.batch_start_date),
-        v.mic_on ? 'Turned On' : 'Not Turn On',
-        v.video_on ? 'Turned On' : 'Not Turn On',
-        v.status,
-        v.visit_count || 1,
-        breakdown.totalAttempts,
-        breakdown.validatedCount,
-        breakdown.validatedAttempts || '-',
-        breakdown.revalidatedCount,
-        breakdown.revalidatedAttempts || '-',
-        breakdown.absentCount,
-        breakdown.absentAttempts || '-',
-        breakdown.rejectedCount,
-        breakdown.rejectedAttempts || '-',
-        v.validation_type || 'N/A',
-        v.recording_link || 'N.A.',
-        v.remarks || 'N/A',
-        v.ae_name || 'N/A',
-        v.validated_by || 'N/A',
-        v.created_at ? formatDate(v.created_at) : 'N/A',
-        v.created_at ? formatTime(v.created_at) : 'N/A'
-      ];
-    });
-    
-    (doc as any).autoTable({
-      head: [[
-        'Student Code',
-        'Student Name',
-        'Batch Code',
-        'Center Code',
-        'Program Name',
-        'Education Qual.',
-        'Batch Start Date',
-        'Days Since Start',
-        'Mic',
-        'Camera',
-        'Validation Status',
-        'Validation Visit Against Student',
-        'Validation Attempts Against Batch',
-        'Validation Count',
-        'Validated In Attempt',
-        'Revalidation Count',
-        'Revalidated In Attempt',
-        'Absent Count',
-        'Absent In Attempt',
-        'Rejection Count',
-        'Rejected In Attempt',
-        'Validation Type',
-        'Recording Link',
-        'Remarks',
-        'Aligned AE',
-        'Validated By',
-        'Date',
-        'Time'
-      ]],
-      body: tableData,
-      theme: 'grid',
-      headStyles: { fillColor: '#0d9488' }
-    });
-    
-    doc.save(`${fileName}_${new Date().toISOString().split('T')[0]}.pdf`);
+    if (!Array.isArray(dataToExport) || dataToExport.length === 0) {
+      toast.error('No records available to export');
+      return;
+    }
+
+    try {
+      const doc = new jsPDF({
+        orientation: 'landscape',
+        unit: 'pt',
+        format: 'a2'
+      });
+
+      const pageWidth = doc.internal.pageSize.getWidth();
+      const generatedAt = `${formatDate(new Date())} ${formatTime(new Date())}`;
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(16);
+      doc.setTextColor(15, 23, 42);
+      doc.text(`Student Audit Report - ${fileName.replace(/_/g, ' ')}`, 20, 30);
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(9);
+      doc.setTextColor(100, 116, 139);
+      doc.text(`Total Records: ${dataToExport.length}   |   Generated: ${generatedAt}`, 20, 46);
+
+      const tableData = dataToExport.map(v => {
+        const breakdown = getStudentAttemptBreakdown(v);
+        return [
+          v.student_code ?? 'N/A',
+          v.student_name ?? 'N/A',
+          v.batch_code ?? 'N/A',
+          v.center_code ?? 'N/A',
+          v.program_name || 'N/A',
+          v.education_qualification || 'N/A',
+          v.batch_start_date || 'N/A',
+          calculateDaysSince(v.batch_start_date),
+          v.mic_on ? 'Turned On' : 'Not Turn On',
+          v.video_on ? 'Turned On' : 'Not Turn On',
+          v.status || 'Pending',
+          String(v.visit_count || 1),
+          String(breakdown.totalAttempts),
+          String(breakdown.validatedCount),
+          breakdown.validatedAttempts || '-',
+          String(breakdown.revalidatedCount),
+          breakdown.revalidatedAttempts || '-',
+          String(breakdown.absentCount),
+          breakdown.absentAttempts || '-',
+          String(breakdown.rejectedCount),
+          breakdown.rejectedAttempts || '-',
+          v.validation_type || 'N/A',
+          v.recording_link || 'N.A.',
+          v.remarks || 'N/A',
+          v.ae_name || 'N/A',
+          v.validated_by || 'N/A',
+          safeFormatDate(v.created_at),
+          safeFormatTime(v.created_at)
+        ];
+      });
+
+      autoTable(doc, {
+        startY: 58,
+        head: [[
+          'Student Code',
+          'Student Name',
+          'Batch Code',
+          'Center Code',
+          'Program Name',
+          'Education Qual.',
+          'Batch Start Date',
+          'Days Since Start',
+          'Mic',
+          'Camera',
+          'Validation Status',
+          'Validation Visit Against Student',
+          'Validation Attempts Against Batch',
+          'Validation Count',
+          'Validated In Attempt',
+          'Revalidation Count',
+          'Revalidated In Attempt',
+          'Absent Count',
+          'Absent In Attempt',
+          'Rejection Count',
+          'Rejected In Attempt',
+          'Validation Type',
+          'Recording Link',
+          'Remarks',
+          'Aligned AE',
+          'Validated By',
+          'Date',
+          'Time'
+        ]],
+        body: tableData,
+        theme: 'grid',
+        tableWidth: 'auto',
+        margin: { top: 58, left: 20, right: 20, bottom: 30 },
+        styles: {
+          fontSize: 6.5,
+          cellPadding: 3,
+          overflow: 'linebreak',
+          valign: 'middle',
+          textColor: [30, 41, 59],
+          lineColor: [203, 213, 225],
+          lineWidth: 0.5
+        },
+        headStyles: {
+          fillColor: [13, 148, 136],
+          textColor: [255, 255, 255],
+          fontSize: 6.5,
+          fontStyle: 'bold',
+          halign: 'center',
+          valign: 'middle'
+        },
+        alternateRowStyles: {
+          fillColor: [248, 250, 252]
+        },
+        columnStyles: {
+          7: { halign: 'center' },
+          8: { halign: 'center' },
+          9: { halign: 'center' },
+          10: { halign: 'center' },
+          11: { halign: 'center' },
+          12: { halign: 'center' },
+          13: { halign: 'center' },
+          14: { halign: 'center' },
+          15: { halign: 'center' },
+          16: { halign: 'center' },
+          17: { halign: 'center' },
+          18: { halign: 'center' },
+          19: { halign: 'center' },
+          20: { halign: 'center' },
+          21: { halign: 'center' },
+          22: { cellWidth: 130 },
+          26: { halign: 'center' },
+          27: { halign: 'center' }
+        }
+      });
+
+      const pageCount = doc.getNumberOfPages();
+      const pageHeight = doc.internal.pageSize.getHeight();
+      for (let i = 1; i <= pageCount; i++) {
+        doc.setPage(i);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(8);
+        doc.setTextColor(100, 116, 139);
+        doc.text(`Page ${i} of ${pageCount}`, pageWidth - 20, pageHeight - 12, { align: 'right' });
+      }
+
+      doc.save(`${sanitizeFileName(fileName)}_${new Date().toISOString().split('T')[0]}.pdf`);
+      toast.success('PDF report downloaded successfully');
+    } catch (err: any) {
+      console.error('Error exporting detailed PDF:', err);
+      toast.error(err?.message || 'Failed to export PDF report');
+    }
   };
 
   const uniquePrograms = useMemo(() => {
@@ -453,20 +549,124 @@ export function ReportPanel() {
       toast.error('Please select at least one batch to export');
       return;
     }
+
     const dataToExport = summaryData.filter(s => selectedBatchesForExport.has(s.batch_code));
-    const doc = new jsPDF('l', 'pt');
-    const tableData = dataToExport.map(s => [
-      s.center_code, s.batch_code, s.program_name || 'N/A', s.batch_start_date || 'N/A', calculateDaysSince(s.batch_start_date), s.total_students.toString(), s.validated.toString(), s.revalidated.toString(), s.pending.toString(), s.absent.toString(), s.rejected.toString(), s.assigned_ae, s.validated_by, formatDate(s.latest_timestamp), formatTime(s.latest_timestamp)
-    ]);
-    
-    (doc as any).autoTable({
-      head: [['Center Code', 'Batch Code', 'Program Name', 'Batch Start Date', 'Days Since Start', 'Total Students', 'Validated', 'Revalidated', 'Pending', 'Absent', 'Rejected', 'Aligned AE', 'Validated By', 'Date', 'Time']],
-      body: tableData,
-      theme: 'grid',
-      headStyles: { fillColor: '#0d9488' }
-    });
-    
-    doc.save(`Batch_Summary_${new Date().toISOString().split('T')[0]}.pdf`);
+    if (dataToExport.length === 0) {
+      toast.error('No matching batches found to export');
+      return;
+    }
+
+    try {
+      const doc = new jsPDF({
+        orientation: 'landscape',
+        unit: 'pt',
+        format: 'a3'
+      });
+
+      const pageWidth = doc.internal.pageSize.getWidth();
+      const generatedAt = `${formatDate(new Date())} ${formatTime(new Date())}`;
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(16);
+      doc.setTextColor(15, 23, 42);
+      doc.text('Batch Summary Report', 24, 30);
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(9);
+      doc.setTextColor(100, 116, 139);
+      doc.text(`Selected Batches: ${dataToExport.length}   |   Generated: ${generatedAt}`, 24, 46);
+
+      const tableData = dataToExport.map(s => [
+        s.center_code || 'N/A',
+        s.batch_code || 'N/A',
+        s.program_name || 'N/A',
+        s.batch_start_date || 'N/A',
+        calculateDaysSince(s.batch_start_date),
+        String(s.total_students ?? 0),
+        String(s.validated ?? 0),
+        String(s.revalidated ?? 0),
+        String(s.pending ?? 0),
+        String(s.absent ?? 0),
+        String(s.rejected ?? 0),
+        s.assigned_ae || 'N/A',
+        s.validated_by || 'N/A',
+        safeFormatDate(s.latest_timestamp),
+        safeFormatTime(s.latest_timestamp)
+      ]);
+
+      autoTable(doc, {
+        startY: 58,
+        head: [[
+          'Center Code',
+          'Batch Code',
+          'Program Name',
+          'Batch Start Date',
+          'Days Since Start',
+          'Total Students',
+          'Validated',
+          'Revalidated',
+          'Pending',
+          'Absent',
+          'Rejected',
+          'Aligned AE',
+          'Validated By',
+          'Date',
+          'Time'
+        ]],
+        body: tableData,
+        theme: 'grid',
+        tableWidth: 'auto',
+        margin: { top: 58, left: 24, right: 24, bottom: 30 },
+        styles: {
+          fontSize: 7.5,
+          cellPadding: 4,
+          overflow: 'linebreak',
+          valign: 'middle',
+          textColor: [30, 41, 59],
+          lineColor: [203, 213, 225],
+          lineWidth: 0.5
+        },
+        headStyles: {
+          fillColor: [13, 148, 136],
+          textColor: [255, 255, 255],
+          fontSize: 7.5,
+          fontStyle: 'bold',
+          halign: 'center',
+          valign: 'middle'
+        },
+        alternateRowStyles: {
+          fillColor: [248, 250, 252]
+        },
+        columnStyles: {
+          3: { halign: 'center' },
+          4: { halign: 'center' },
+          5: { halign: 'center' },
+          6: { halign: 'center' },
+          7: { halign: 'center' },
+          8: { halign: 'center' },
+          9: { halign: 'center' },
+          10: { halign: 'center' },
+          13: { halign: 'center' },
+          14: { halign: 'center' }
+        }
+      });
+
+      const pageCount = doc.getNumberOfPages();
+      const pageHeight = doc.internal.pageSize.getHeight();
+      for (let i = 1; i <= pageCount; i++) {
+        doc.setPage(i);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(8);
+        doc.setTextColor(100, 116, 139);
+        doc.text(`Page ${i} of ${pageCount}`, pageWidth - 24, pageHeight - 12, { align: 'right' });
+      }
+
+      doc.save(`Batch_Summary_${new Date().toISOString().split('T')[0]}.pdf`);
+      toast.success('Batch Summary PDF downloaded successfully');
+    } catch (err: any) {
+      console.error('Error exporting summary PDF:', err);
+      toast.error(err?.message || 'Failed to export summary PDF');
+    }
   };
 
   const toggleSelectAll = () => {
